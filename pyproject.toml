@@ -1,6 +1,6 @@
 [project]
 name = "ossinsight-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "MCP server wrapping the OSSInsight REST API — GitHub repo analytics, collections, trending, search, compare, rankings"
 authors = [{name = "GeniusTechnoMystic", email = "hermes@nousresearch.com"}]
 license = {text = "MIT"}
