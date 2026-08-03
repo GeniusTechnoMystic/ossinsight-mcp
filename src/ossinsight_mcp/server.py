@@ -25,6 +25,7 @@ BASE_URL = "https://ossinsight.io/api/mcp"
 HTTP_TIMEOUT = 30.0
 MAX_RETRIES = 3
 BASE_BACKOFF = 1.0  # seconds
+MAX_BACKOFF = 30.0   # seconds — cap for exponential growth
 
 # ── HTTP client (connection pool) ────────────────────────────────────────────
 
@@ -58,10 +59,17 @@ async def _close_client() -> None:
 # ── Retry / backoff helpers ──────────────────────────────────────────────────
 
 
-def _sleep_with_jitter(base: float, attempt: int, max_jitter: float = 0.5) -> float:
-    """Exponential backoff with random jitter: base * 2^attempt + U([0, max_jitter])."""
-    delay = base * (2**attempt) + random.uniform(0, max_jitter)
-    return delay
+def _sleep_with_jitter(base: float, attempt: int, cap: float = MAX_BACKOFF) -> float:
+    """Full Jitter (AWS recommended): random(0, min(cap, base * 2^attempt)).
+
+    Per Marc Brooker's canonical analysis (AWS Architecture Blog, 2015):
+    - Full Jitter has the lowest server load and fastest completion time
+    - No state needed between retries
+    - Maximum randomization prevents thundering herd synchronization
+    - See: http-backoff-algorithms.md §3a
+    """
+    temp = min(cap, base * (2**attempt))
+    return random.uniform(0, temp)
 
 
 def _extract_retry_after(resp: httpx.Response) -> float | None:
