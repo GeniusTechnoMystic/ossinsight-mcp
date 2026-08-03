@@ -15,8 +15,8 @@ from mcp.types import (
     CallToolResult,
     ListToolsResult,
     PaginatedRequestParams,
-    Tool,
     TextContent,
+    Tool,
 )
 
 logger = logging.getLogger(__name__)

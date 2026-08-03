@@ -1,5 +1,4 @@
 """Tests for ossinsight-mcp server."""
-import asyncio
 import json
 import subprocess
 import sys
@@ -8,6 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 import respx
+from mcp.types import CallToolRequestParams, CallToolResult
 
 from ossinsight_mcp.server import (
     BASE_URL,
@@ -16,7 +16,6 @@ from ossinsight_mcp.server import (
     _call_api,
     handle_call_tool,
 )
-from mcp.types import CallToolRequestParams, CallToolResult
 
 
 def test_server_imports():
