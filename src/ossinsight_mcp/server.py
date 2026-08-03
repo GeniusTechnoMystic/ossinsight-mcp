@@ -3,6 +3,8 @@
 
 import asyncio
 import json
+import logging
+import random
 from typing import Any
 
 import httpx
@@ -17,15 +19,121 @@ from mcp.types import (
     TextContent,
 )
 
+logger = logging.getLogger(__name__)
+
 BASE_URL = "https://ossinsight.io/api/mcp"
 HTTP_TIMEOUT = 30.0
+MAX_RETRIES = 3
+BASE_BACKOFF = 1.0  # seconds
+
+# ── HTTP client (connection pool) ────────────────────────────────────────────
+
+_http_client: httpx.AsyncClient | None = None
+
+
+def _get_client() -> httpx.AsyncClient:
+    """Return the shared HTTP client, creating it lazily if needed."""
+    global _http_client
+    if _http_client is None:
+        _http_client = httpx.AsyncClient(
+            timeout=httpx.Timeout(HTTP_TIMEOUT),
+            limits=httpx.Limits(
+                max_keepalive_connections=5,
+                max_connections=10,
+                keepalive_expiry=30.0,
+            ),
+        )
+    return _http_client
+
+
+async def _close_client() -> None:
+    """Close the shared HTTP client, if it was created."""
+    global _http_client
+    client = _http_client
+    if client is not None:
+        _http_client = None
+        await client.aclose()
+
+
+# ── Retry / backoff helpers ──────────────────────────────────────────────────
+
+
+def _sleep_with_jitter(base: float, attempt: int, max_jitter: float = 0.5) -> float:
+    """Exponential backoff with random jitter: base * 2^attempt + U([0, max_jitter])."""
+    delay = base * (2**attempt) + random.uniform(0, max_jitter)
+    return delay
+
+
+def _extract_retry_after(resp: httpx.Response) -> float | None:
+    """Extract Retry-After header value (seconds or HTTP-date)."""
+    val = resp.headers.get("Retry-After")
+    if val is None:
+        return None
+    try:
+        return float(val)
+    except ValueError:
+        # Could be an HTTP-date — fall back to exponential backoff
+        return None
 
 
 async def _call_api(action: str, params: dict[str, str]) -> dict[str, Any]:
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
-        resp = await client.get(BASE_URL, params={"action": action, **params})
+    """Call the OSSInsight API with retry/backoff for transient errors.
+
+    Retries up to *MAX_RETRIES* times on 429 (rate-limited) or 5xx
+    (server error) responses, using exponential backoff with jitter.
+    Honors the ``Retry-After`` header when present.
+    """
+    client = _get_client()
+    last_exc: Exception | None = None
+
+    for attempt in range(MAX_RETRIES):
+        try:
+            resp = await client.get(BASE_URL, params={"action": action, **params})
+        except httpx.RequestError as exc:
+            last_exc = exc
+            if attempt < MAX_RETRIES - 1:
+                delay = _sleep_with_jitter(BASE_BACKOFF, attempt)
+                logger.warning(
+                    "Request error on attempt %d/%d: %s — retrying in %.1fs",
+                    attempt + 1, MAX_RETRIES, exc, delay,
+                )
+                await asyncio.sleep(delay)
+                continue
+            raise
+
+        if resp.status_code == 429:
+            if attempt < MAX_RETRIES - 1:
+                retry_after = _extract_retry_after(resp) or _sleep_with_jitter(
+                    BASE_BACKOFF, attempt
+                )
+                logger.warning(
+                    "Rate limited (429) on attempt %d/%d — retrying in %.1fs",
+                    attempt + 1, MAX_RETRIES, retry_after,
+                )
+                await asyncio.sleep(retry_after)
+                continue
+            resp.raise_for_status()  # will raise on final attempt
+
+        if 500 <= resp.status_code < 600:
+            if attempt < MAX_RETRIES - 1:
+                delay = _sleep_with_jitter(BASE_BACKOFF, attempt)
+                logger.warning(
+                    "Server error %d on attempt %d/%d — retrying in %.1fs",
+                    resp.status_code, attempt + 1, MAX_RETRIES, delay,
+                )
+                await asyncio.sleep(delay)
+                continue
+            resp.raise_for_status()
+
         resp.raise_for_status()
         return resp.json()
+
+    # All retries exhausted — raise the last captured exception, or build
+    # an informative message from the last response.
+    if last_exc is not None:
+        logger.error("All %d retries exhausted; last error: %s", MAX_RETRIES, last_exc)
+        raise last_exc  # type: ignore[misc]
+    raise RuntimeError("All retries exhausted without a recoverable error")
 
 
 # ── Tool definitions ──────────────────────────────────────────────────────────
@@ -177,8 +285,15 @@ server = Server(
 
 
 async def main() -> None:
+    """Run the MCP server, ensuring the shared HTTP client is closed on exit."""
     async with stdio_server() as (read_stream, write_stream):
-        await server.run(read_stream, write_stream, server.create_initialization_options())
+        try:
+            await server.run(
+                read_stream, write_stream,
+                server.create_initialization_options(),
+            )
+        finally:
+            await _close_client()
 
 
 def run() -> None:

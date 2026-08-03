@@ -19,6 +19,14 @@ Issues = "https://github.com/GeniusTechnoMystic/ossinsight-mcp/issues"
 [project.scripts]
 ossinsight-mcp = "ossinsight_mcp.server:run"
 
+[dependency-groups]
+dev = [
+    "pytest>=7.0",
+    "pytest-asyncio>=0.23.0",
+    "respx>=0.23.0",
+    "ruff>=0.5.0",
+]
+
 [tool.uv]
 package = true
 
