@@ -1,0 +1,8 @@
+{
+  "name": "OSSInsight MCP Server",
+  "description": "MCP server for GitHub repository analytics via OSSInsight — repo metadata, trending repos, collections, search, compare, and rankings. No API key required.",
+  "categories": ["Developer Tools", "Data Analysis"],
+  "repository": "https://github.com/GeniusTechnoMystic/ossinsight-mcp",
+  "command": "uvx ossinsight-mcp",
+  "env": {}
+}
