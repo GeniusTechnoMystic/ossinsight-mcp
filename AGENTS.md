@@ -27,3 +27,9 @@ This is a stdio-based MCP server. It reads JSON-RPC messages from stdin and writ
 - Keep `pyproject.toml` dependencies synced with `uv sync`
 - Bump version in `pyproject.toml` before tagging
 - Tag with `v*` triggers PyPI publish via CI
+
+## Related projects
+
+See README.md for full comparison. Key competitors:
+- [damonxue/mcp-ossinsight](https://github.com/damonxue/mcp-ossinsight) (5 tools, developer analysis, 14★)
+- [gztchan/ossinsight-mcp](https://github.com/gztchan/ossinsight-mcp) (4 tools, demographics, 3★)
