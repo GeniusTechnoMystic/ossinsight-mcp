@@ -11,6 +11,7 @@ import respx
 
 from ossinsight_mcp.server import (
     BASE_URL,
+    MAX_RETRIES,
     TOOLS,
     _call_api,
     handle_call_tool,
@@ -293,3 +294,74 @@ async def test_repo_tool_end_to_end_http():
     assert json.loads(_text(result))["full_name"] == "nginx/nginx"
     request = respx.calls.last.request
     assert request.url.params["action"] == "repo"
+
+
+# ── _call_api: 429 / Retry-After / exhaustion tests ────────────────────────────
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_call_api_429_retry_then_success():
+    """_call_api retries on 429 and succeeds when Retry-After is honored."""
+    respx.get(BASE_URL).mock(
+        side_effect=[
+            httpx.Response(429, headers={"Retry-After": "1"}),
+            httpx.Response(200, json={"ok": True, "data": {"stars": 42}}),
+        ]
+    )
+    result = await _call_api("repo", {"owner": "nginx", "repo": "nginx"})
+    assert result == {"ok": True, "data": {"stars": 42}}
+    assert len(respx.calls) == 2
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_call_api_429_retry_exhaustion():
+    """_call_api raises after all retries exhausted on persistent 429."""
+    respx.get(BASE_URL).mock(return_value=httpx.Response(429))
+    with pytest.raises(httpx.HTTPStatusError) as excinfo:
+        await _call_api("repo", {"owner": "nginx", "repo": "nginx"})
+    assert excinfo.value.response.status_code == 429
+    assert len(respx.calls) == MAX_RETRIES
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_call_api_5xx_retry_then_success():
+    """_call_api retries on 5xx and succeeds on third attempt."""
+    respx.get(BASE_URL).mock(
+        side_effect=[
+            httpx.Response(500),
+            httpx.Response(502),
+            httpx.Response(200, json={"ok": True, "data": {"stars": 42}}),
+        ]
+    )
+    result = await _call_api("repo", {"owner": "nginx", "repo": "nginx"})
+    assert result == {"ok": True, "data": {"stars": 42}}
+    assert len(respx.calls) == 3
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_call_api_5xx_retry_exhaustion():
+    """_call_api raises after all retries exhausted on persistent 5xx."""
+    respx.get(BASE_URL).mock(return_value=httpx.Response(503))
+    with pytest.raises(httpx.HTTPStatusError) as excinfo:
+        await _call_api("repo", {"owner": "nginx", "repo": "nginx"})
+    assert excinfo.value.response.status_code == 503
+    assert len(respx.calls) == MAX_RETRIES
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_call_api_network_retry_then_success():
+    """_call_api retries on network errors and succeeds."""
+    respx.get(BASE_URL).mock(
+        side_effect=[
+            httpx.RequestError("connection reset"),
+            httpx.Response(200, json={"ok": True}),
+        ]
+    )
+    result = await _call_api("repo", {"owner": "nginx", "repo": "nginx"})
+    assert result == {"ok": True}
+    assert len(respx.calls) == 2
